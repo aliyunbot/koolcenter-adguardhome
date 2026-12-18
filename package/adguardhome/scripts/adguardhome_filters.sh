@@ -28,9 +28,17 @@ finish_request() {
     fi
 }
 
+tag_result() {
+    if [ -n "${request_id:-}" ]; then
+        /koolshare/bin/jq -c --arg id "$request_id" '.request_id=$id'
+    else
+        cat
+    fi
+}
+
 write_result() {
     mkdir -p "$(dirname "$OUT")"
-    printf '%s' "$1" > "$TMP"
+    printf '%s' "$1" | tag_result > "$TMP"
     mv "$TMP" "$OUT"
 }
 
@@ -38,7 +46,7 @@ write_upstream_result() {
     upstream_out=${AGH_UPSTREAM_RESULT:-/tmp/upload/adguardhome_upstream.json}
     upstream_tmp=${upstream_out}.tmp.$$
     mkdir -p "$(dirname "$upstream_out")"
-    printf '%s' "$1" > "$upstream_tmp"
+    printf '%s' "$1" | tag_result > "$upstream_tmp"
     mv "$upstream_tmp" "$upstream_out"
 }
 
@@ -93,6 +101,11 @@ status() {
     if [ -x /koolshare/bin/jq ] && ! printf '%s' "$response" | /koolshare/bin/jq -e . >/dev/null 2>&1; then
         json_error "AdGuard Home returned invalid filtering status"
         return 0
+    fi
+    if [ -x /koolshare/bin/jq ]; then
+        health=$(curl -fsS --max-time 3 "$API_BASE/control/status" 2>/dev/null | /koolshare/bin/jq -c '{running,protection_enabled}') || health=
+        stats=$(curl -fsS --max-time 4 "$API_BASE/control/stats" 2>/dev/null | /koolshare/bin/jq -c '{num_dns_queries,num_blocked_filtering}') || stats=
+        response=$(printf "%s" "$response" | /koolshare/bin/jq -c --argjson health "${health:-null}" --argjson stats "${stats:-null}" '.health=$health | .stats=$stats')
     fi
     write_result "$response"
 }

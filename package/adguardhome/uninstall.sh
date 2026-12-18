@@ -35,12 +35,21 @@ fi
 if ! resolve_prefix; then
     fail "live uninstall blocked; set DRY_RUN=1 or a non-system INSTALL_ROOT/ROOT_DIR"
 fi
-enable=$(kv_get "${MODULE}_enable")
+if [ "$PREFIX" = / ]; then
+    PATH=$PATH:/koolshare/bin:/usr/sbin:/sbin
+    export PATH
+    enable=$(dbus get "${MODULE}_enable")
+else
+    enable=$(kv_get "${MODULE}_enable")
+fi
 if [ "$enable" = "1" ]; then
     fail "plugin enable=1; stop it before uninstall"
 fi
 ks="$PREFIX/koolshare"
 usb="$PREFIX/entware/${MODULE}"
+if [ "$PREFIX" = / ]; then
+    AGH_LIVE=1 "$ks/scripts/adguardhome_config.sh" watchdog-off
+fi
 remove_known "$ks/webs/Module_${MODULE}.asp"
 remove_known "$ks/webs/upstream_status.js"
 remove_known "$ks/scripts/adguardhome_config.sh"

@@ -34,18 +34,22 @@ verify_ram_binary() {
     [ "$actual" = "$expected" ] || fail "RAM AGH binary hash mismatch"
 }
 
+is_agh() {
+    case "$1" in
+        ''|0*|1|*[!0-9]*) return 1 ;;
+    esac
+    exe=$(readlink "/proc/$1/exe" 2>/dev/null) || return 1
+    [ ! -L "$AGH_RAM_BIN" ] || return 1
+    target=$(readlink -f "$AGH_RAM_BIN") || return 1
+    [ "$exe" = "$target" ] || [ "$exe" = "$target (deleted)" ]
+}
+
 running_pid() {
     if [ -r "$AGH_PIDFILE" ]; then
         pid=$(cat "$AGH_PIDFILE" 2>/dev/null || true)
-        case "$pid" in
-            ''|*[!0-9]*) ;;
-            *)
-                if kill -0 "$pid" 2>/dev/null; then
-                    printf '%s\n' "$pid"
-                    return 0
-                fi
-                ;;
-        esac
+        is_agh "$pid" || return 1
+        say "$pid"
+        return 0
     fi
     return 1
 }
@@ -61,6 +65,7 @@ prepare_ram_binary() {
 }
 
 check_config() {
+    [ -s "$AGH_CONFIG" ] || fail "missing AGH config"
     verify_source_binary
     prepare_ram_binary
     "$AGH_RAM_BIN" \
@@ -92,7 +97,7 @@ cmd_start() {
         >/dev/null 2>&1 </dev/null &
     pid=$!
     sleep 2
-    kill -0 "$pid" 2>/dev/null || fail "AGH exited during startup"
+    is_agh "$pid" || fail "AGH exited during startup"
     say "result=ok"
     say "action=start"
     say "pid=$pid"
@@ -110,7 +115,7 @@ cmd_stop() {
     fi
     kill "$pid" 2>/dev/null || true
     i=0
-    while kill -0 "$pid" 2>/dev/null; do
+    while is_agh "$pid"; do
         i=$((i + 1))
         [ "$i" -lt 15 ] || { kill -9 "$pid" 2>/dev/null || true; break; }
         sleep 1

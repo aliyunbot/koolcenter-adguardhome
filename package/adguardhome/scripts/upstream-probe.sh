@@ -29,10 +29,10 @@ if [ -n "${PROBE_FIXTURE_FILE:-}" ]; then
 else
     ss_bin=${PROBE_SS_BIN:-ss}
     netstat_bin=${PROBE_NETSTAT_BIN:-netstat}
-    if command -v "$ss_bin" >/dev/null 2>&1; then
+    if which "$ss_bin" >/dev/null 2>&1; then
         format=ss
         output=$("$ss_bin" -ltnp 2>/dev/null) || output=
-    elif command -v "$netstat_bin" >/dev/null 2>&1; then
+    elif which "$netstat_bin" >/dev/null 2>&1; then
         format=netstat
         output=$("$netstat_bin" -lntp 2>/dev/null) || output=
     else

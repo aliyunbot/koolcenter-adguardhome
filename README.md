@@ -35,6 +35,12 @@ KoolCenter Software Center. Online catalog installation is not supported.
    `127.0.0.1:7913`, and the filter status loads successfully.
 9. Use `check_host` or a DNS query directed at port `6053` to verify a filter.
 
+## Service health (v0.1.1)
+
+Upgrades preserve the existing YAML. Use `AGH_LIVE=1 /koolshare/scripts/adguardhome_config.sh start` to enable the service, then repeat with `watchdog-on` for five-minute process checks via `cru`. `watchdog-off` leaves the service running; `stop` disables it and cancels supervision. Boot honors the saved enable flag. The watchdog recovers exited processes, not hung processes.
+
+The page shows aggregate DNS counters, protection state and subscription timestamps. A timestamp older than twice the configured interval is a prompt to investigate, not proof of a failed download. AGH handles scheduled filter updates. Zero queries can mean that clients bypass the listener.
+
 ## Features
 
 - KoolCenter package and lifecycle integration

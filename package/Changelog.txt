@@ -1,3 +1,6 @@
+0.1.1
+Opt-in five-minute watchdog, preserve configuration on upgrade, report DNS traffic and stale filters, correlate API responses. No DNS cutover.
+
 0.1.0
 - Remove the archived yHosts / ChinaList preset from the subscription catalog.
 - Add the 217heidai AdGuard Home rule 1 subscription as an optional preset.

@@ -39,7 +39,7 @@ place_file() {
 
 do_install() {
     ks="$PREFIX/koolshare"
-    if live_router_environment; then
+    if [ "$PREFIX" = / ] && live_router_environment; then
         usb=
         for entware_root in /tmp/mnt/sdb1/entware /opt/share/entware /entware; do
             if [ -d "$entware_root" ] && [ -w "$entware_root" ]; then
@@ -58,11 +58,11 @@ do_install() {
             break
         fi
     done
-    if [ -z "$dbus_bin" ] && command -v dbus >/dev/null 2>&1; then
-        dbus_bin=$(command -v dbus)
+    if [ -z "$dbus_bin" ] && which dbus >/dev/null 2>&1; then
+        dbus_bin=$(which dbus)
     fi
     existing_enable=0
-    if [ -n "$dbus_bin" ] && live_router_environment; then
+    if [ "$PREFIX" = / ] && [ -n "$dbus_bin" ] && live_router_environment; then
         current_enable=$("$dbus_bin" get "${MODULE}_enable" 2>/dev/null || true)
         case "$current_enable" in
             1) existing_enable=1 ;;
@@ -80,7 +80,7 @@ do_install() {
     place_file "$BASE/res/icon-adguardhome.png" "$ks/res/icon-adguardhome.png"
     place_file "$BASE/bin/BINARY_NOT_BUNDLED.txt" "$usb/bin/BINARY_NOT_BUNDLED.txt"
     place_file "$BASE/bin/BINARY_SHA256.txt" "$usb/bin/BINARY_SHA256.txt"
-    place_file "$BASE/conf/AdGuardHome.yaml" "$usb/conf/AdGuardHome.yaml"
+    [ -e "$usb/conf/AdGuardHome.yaml" ] || place_file "$BASE/conf/AdGuardHome.yaml" "$usb/conf/AdGuardHome.yaml"
     place_file "$BASE/init/S98${MODULE}.sh" "$ks/init.d/S98${MODULE}.sh"
     place_file "$BASE/init/V98${MODULE}.sh" "$ks/init.d/V98${MODULE}.sh"
     place_file "$BASE/init/T98${MODULE}.sh" "$ks/init.d/T98${MODULE}.sh"
@@ -97,18 +97,19 @@ do_install() {
     kv_set "${MODULE}_enable" "$existing_enable"
     kv_set "${MODULE}_mode" "$MODE"
     kv_set "${MODULE}_listen" "${LISTEN_HOST}:${LISTEN_PORT}"
-    seed_upstream_defaults
+    ensure_upstream_defaults
     kv_set "${MODULE}_port53_touched" "0"
     kv_set "${MODULE}_dnsmasq_hook" "not_installed"
     kv_set "${MODULE}_binary_bundled" "0"
     write_upstream_ui
-    if [ -n "$dbus_bin" ] && live_router_environment; then
+    if [ "$PREFIX" = / ] && [ -n "$dbus_bin" ] && live_router_environment; then
         "$dbus_bin" set "${MODULE}_enable=${existing_enable}"
-        "$dbus_bin" set "${MODULE}_start_requested=1"
+        "$dbus_bin" set "${MODULE}_start_requested=${existing_enable}"
         "$dbus_bin" set "softcenter_module_${MODULE}_install=1"
         "$dbus_bin" set "softcenter_module_${MODULE}_name=${MODULE}"
         "$dbus_bin" set "softcenter_module_${MODULE}_title=${MODULE_TITLE}"
         "$dbus_bin" set "softcenter_module_${MODULE}_version=${MODULE_VERSION}"
+        AGH_LIVE=1 "$ks/scripts/adguardhome_config.sh" watchdog-sync
     fi
     say "result=ok"
     say "action=install"

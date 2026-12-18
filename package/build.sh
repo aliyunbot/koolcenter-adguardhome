@@ -4,7 +4,7 @@ set -eu
 BASE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 say() { printf "%s\n" "$*"; }
 say "module=adguardhome"
-say "version=0.1.0"
+say "version=0.1.1"
 say "payload=${BASE}/adguardhome"
 say "catalog=${BASE}/config.json.js"
 say "md5=unset"

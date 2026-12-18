@@ -1,5 +1,5 @@
 #!/bin/sh
-# start/stop/status for the bypass skeleton. Does not exec AdGuard Home.
+# Live service lifecycle and prefix-safe package simulation.
 # upstream-apply only reads and stores dbus-style keys. It does not edit dnsmasq.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
@@ -10,10 +10,82 @@ live_runtime_enabled() {
     [ "${AGH_LIVE:-0}" = "1" ] && [ -x "$HERE/adguardhome_runtime.sh" ]
 }
 
+# Keep desired service state in KoolCenter, independent of volatile /var/db.
+PATH=$PATH:/koolshare/bin:/usr/sbin:/sbin
+export PATH
+job=adguardhome_watchdog
+ram=${AGH_RAM_DIR:-/tmp/adguardhome}
+
+enabled() { [ "$(dbus get "${MODULE}_enable")" = 1 ]; }
+watching() { [ "$(dbus get "${MODULE}_watchdog")" = 1 ]; }
+
+unschedule() {
+    if which cru >/dev/null 2>&1; then
+        cru d "$job" >/dev/null 2>&1 || :
+    fi
+}
+
+schedule() {
+    unschedule
+    if enabled && watching && [ ! -f "$ram/shutdown" ]; then
+        cru a "$job" "*/5 * * * * AGH_LIVE=1 /koolshare/scripts/adguardhome_config.sh watchdog"
+    fi
+}
+
+service_action() {
+    if dry_run_enabled; then say "result=dry_run"; return; fi
+    live_runtime_enabled || fail "requires live runtime"
+    which dbus >/dev/null 2>&1 || fail "missing KoolCenter dbus"
+    mkdir -p "$ram"
+    # Serialize ticks and manual operations. Do not leak the lock into AGH.
+    if which flock >/dev/null 2>&1; then
+        exec 9>"$ram/service.lock"
+        flock -n 9 || fail "service busy"
+    else
+        mkdir "$ram/service.busy" 2>/dev/null || fail "service busy"
+        trap 'rmdir "$ram/service.busy"' EXIT
+    fi
+    case "$1" in
+        start)
+            dbus set "${MODULE}_enable=1"
+            dbus set "${MODULE}_start_requested=1"
+            rm -f "$ram/shutdown"
+            schedule || say "watchdog_schedule=failed" >&2 ;;
+        boot)
+            rm -f "$ram/shutdown"
+            schedule || say "watchdog_schedule=failed" >&2
+            enabled || return 0 ;;
+        stop|shutdown)
+            if [ "$1" = stop ]; then
+                dbus set "${MODULE}_enable=0"
+                dbus set "${MODULE}_start_requested=0"
+            else
+                : > "$ram/shutdown"
+            fi
+            unschedule
+            "$HERE/adguardhome_runtime.sh" stop 9>&-
+            return ;;
+        watchdog-on|watchdog-off|watchdog-sync)
+            case "$1" in
+                watchdog-on) dbus set "${MODULE}_watchdog=1" ;;
+                watchdog-off) dbus set "${MODULE}_watchdog=0" ;;
+            esac
+            schedule
+            return ;;
+        watchdog)
+            enabled && watching && [ ! -f "$ram/shutdown" ] || return 0 ;;
+    esac
+    "$HERE/adguardhome_runtime.sh" start 9>&-
+}
+
 cmd_status() {
     assert_bypass_ports
     if live_runtime_enabled; then
         "$HERE/adguardhome_runtime.sh" status
+        if which dbus >/dev/null 2>&1; then
+            if enabled; then say enable=1; else say enable=0; fi
+            if watching; then say watchdog=1; else say watchdog=0; fi
+        fi
         print_upstream_config
         return 0
     fi
@@ -67,11 +139,7 @@ cmd_start() {
         return 0
     fi
     if live_runtime_enabled; then
-        "$HERE/adguardhome_runtime.sh" start
-        if command -v dbus >/dev/null 2>&1; then
-            dbus set "${MODULE}_enable=1"
-            dbus set "${MODULE}_start_requested=1"
-        fi
+        service_action start
         say "action=start"
         say "core_integration=runtime_only"
         return 0
@@ -106,11 +174,7 @@ cmd_stop() {
         return 0
     fi
     if live_runtime_enabled; then
-        "$HERE/adguardhome_runtime.sh" stop
-        if command -v dbus >/dev/null 2>&1; then
-            dbus set "${MODULE}_enable=0"
-            dbus set "${MODULE}_start_requested=0"
-        fi
+        service_action stop
         say "action=stop"
         say "core_integration=runtime_only"
         return 0
@@ -136,7 +200,7 @@ cmd_upstream_apply() {
 }
 
 usage() {
-    say "usage: adguardhome_config.sh start|stop|status|upstream-show|upstream-apply" >&2
+    say "usage: adguardhome_config.sh start|stop|status|watchdog-on|watchdog-off|watchdog|upstream-show|upstream-apply" >&2
     exit 2
 }
 
@@ -145,6 +209,7 @@ if [ $# -gt 0 ]; then
     shift
 fi
 case "$action" in
+    boot|shutdown|watchdog|watchdog-on|watchdog-off|watchdog-sync) assert_bypass_ports; service_action "$action" ;;
     start) cmd_start ;;
     stop) cmd_stop ;;
     status) cmd_status ;;

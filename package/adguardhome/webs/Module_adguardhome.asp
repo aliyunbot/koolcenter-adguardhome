@@ -166,13 +166,25 @@ function initAdGuardHome(){
       if(xhr.status!==200){setResult("API 请求失败 HTTP "+xhr.status,false);if(onError)onError();return;}
       var ack;try{ack=JSON.parse(xhr.responseText||"{}");}catch(e){setResult("API 返回不是 JSON",false);if(onError)onError();return;}
       if(String(ack.result)!==String(id)){setResult("API 未确认请求: "+(ack.error||"unknown"),false);if(onError)onError();return;}
+      var deadline=Date.now()+320000;
+      function retry(){if(Date.now()<deadline){setTimeout(readResult,1000);return;}setResult("未收到本次结果，请重新读取状态",false);if(onError)onError();}
+      function readResult(){
       var out=new XMLHttpRequest();out.open("GET",(resultPath||"/_temp/adguardhome_filters.json")+"?_="+new Date().getTime(),true);
-      out.onreadystatechange=function(){if(out.readyState!==4)return;if(out.status!==200){setResult("读取操作结果失败",false);if(onError)onError();return;}var data;try{data=JSON.parse(out.responseText||"{}");}catch(e){setResult("操作结果不是 JSON",false);if(onError)onError();return;}if(data.ok===false){setResult(data.error||"操作失败",false);if(onError)onError();return;}cb(data);};out.send();
+      out.onreadystatechange=function(){if(out.readyState!==4)return;if(out.status===404){retry();return;}if(out.status!==200){setResult("读取操作结果失败",false);if(onError)onError();return;}var data;try{data=JSON.parse(out.responseText||"{}");}catch(e){setResult("操作结果不是 JSON",false);if(onError)onError();return;}if(String(data.request_id)!==String(id)){retry();return;}if(data.ok===false){setResult(data.error||"操作失败",false);if(onError)onError();return;}cb(data);};out.send();
+      }
+      readResult();
     };
     xhr.send(JSON.stringify({id:id,method:"adguardhome_filters.sh",params:[action].concat(args||[]),fields:{}}));
   }
   function renderStatus(data){
-    var filters=data.filters||[], total=0;
+    var filters=data.filters||[], total=0, health=data.health||{}, stats=data.stats||{};
+    var info=["过滤 API 已连接",health.running===true?"运行中":health.running===false?"未运行":"运行状态未知",health.protection_enabled===true?"保护已开":health.protection_enabled===false?"保护已关":"保护状态未知"];
+    if(typeof stats.num_dns_queries==="number") {
+      info.push("统计期查询 "+stats.num_dns_queries+"，拦截 "+stats.num_blocked_filtering);
+      if(stats.num_dns_queries===0)info.push("无查询，请检查 DNS 路径或统计开关");
+    } else info.push("统计不可用");
+    if(!filters.some(function(f){return f.enabled;}))info.push("无启用订阅");
+    if(data.interval===0)info.push("自动更新已关闭");
     filters.forEach(function(f){total+=Number(f.rules_count||0);});
     document.getElementById("agh-enabled").textContent=data.enabled?"已启用":"已关闭";
     document.getElementById("agh-count").textContent=filters.length;
@@ -185,17 +197,19 @@ function initAdGuardHome(){
     filters.forEach(function(f){
       var tr=document.createElement("tr"), c0=document.createElement("td"), c1=document.createElement("td"), c2=document.createElement("td"), c3=document.createElement("td"), c4=document.createElement("td"), c5=document.createElement("td");
       var check=document.createElement("input");check.type="checkbox";check.checked=!!f.enabled;check.onchange=function(){request("set",[f.url,f.url,f.name,check.checked?"1":"0"],function(d){renderStatus(d);setResult("订阅状态已更新",true);});};c0.appendChild(check);
-      c1.textContent=f.name||"(未命名)";c2.className="url";c2.textContent=f.url;c3.textContent=String(f.rules_count||0);c4.textContent=f.last_updated||"未更新";
+      c1.textContent=f.name||"(未命名)";c2.className="url";c2.textContent=f.url;c3.textContent=String(f.rules_count||0);var updated=Date.parse(f.last_updated);
+      c4.textContent=updated>0?new Date(updated).toLocaleString():"未更新";
+      if(f.enabled && (!(updated>0) || (data.interval>0 && Date.now()-updated>7200000*data.interval))){c4.className="agh-error";c4.textContent+="（请核查更新）";}
       var remove=document.createElement("button");remove.type="button";remove.className="button_gen";remove.textContent="删除";remove.onclick=function(){if(window.confirm("删除订阅并移除其规则？")){request("remove",[f.url],function(d){renderStatus(d);setResult("订阅已删除",true);});}};c5.appendChild(remove);tr.appendChild(c0);tr.appendChild(c1);tr.appendChild(c2);tr.appendChild(c3);tr.appendChild(c4);tr.appendChild(c5);body.appendChild(tr);
     });
-    document.getElementById("agh-state").textContent="运行中 / 过滤 API 已连接";
+    document.getElementById("agh-state").textContent=info.join(" / ");
     if(data.user_rules){document.getElementById("agh-user-rules").value=data.user_rules.join("\n");}
   }
-  function load(){request("status",[],function(d){renderStatus(d);setResult("状态已读取",true);loadUpstreamStatus();},undefined,function(){loadUpstreamStatus();});}
+  function load(){request("status",[],function(d){renderStatus(d);setResult("状态已读取",true);loadUpstreamStatus();},undefined,function(){document.getElementById("agh-state").textContent="状态读取失败";loadUpstreamStatus();});}
   preset.forEach(function(p,i){var o=document.createElement("option");o.value=String(i);o.textContent=p.name+" - "+p.note;document.getElementById("agh-preset").appendChild(o);});
   document.getElementById("agh-add-preset").onclick=function(){var p=preset[Number(document.getElementById("agh-preset").value)||0];request("add",[p.url,p.name],function(d){renderStatus(d);setResult("已订阅 "+p.name,true);});};
   document.getElementById("agh-add-custom").onclick=function(){var n=document.getElementById("agh-name").value.trim(),u=document.getElementById("agh-url").value.trim();request("add",[u,n],function(d){renderStatus(d);setResult("自定义订阅已添加",true);});};
-  document.getElementById("agh-refresh").onclick=function(){request("refresh",[],function(d){renderStatus(d);setResult("全部订阅已刷新",true);});};
+  document.getElementById("agh-refresh").onclick=function(){request("refresh",[],function(d){renderStatus(d);setResult("刷新请求已完成，请核对各订阅时间",true);});};
   document.getElementById("agh-save-config").onclick=function(){var en=document.getElementById("agh-filter-enabled").checked?"1":"0",iv=document.getElementById("agh-interval").value;request("config",[en,iv],function(d){renderStatus(d);setResult("过滤设置已保存",true);});};
   document.getElementById("agh-check").onclick=function(){var h=document.getElementById("agh-check-host").value.trim();request("check",[h],function(d){var rules=d.rules||[];document.getElementById("agh-check-result").textContent=rules.length?"命中: "+(d.reason||"blocked")+"\n"+rules.map(function(r){return "filter="+r.filter_list_id+" rule="+r.text;}).join("\n"):"未命中过滤规则。reason="+(d.reason||"NotFiltered");setResult("check_host 已完成",true);});};
   document.getElementById("agh-save-rules").onclick=function(){request("rules",[document.getElementById("agh-user-rules").value],function(d){renderStatus(d);setResult("自定义规则已保存",true);});};
